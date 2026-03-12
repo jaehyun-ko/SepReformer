@@ -21,6 +21,21 @@ parser.add_argument(
     default=None,
     help="directoy for sample audio")
 parser.add_argument(
+    "--chunk-seconds",
+    type=float,
+    default=None,
+    help="chunk duration in seconds for long-form sample inference")
+parser.add_argument(
+    "--overlap-seconds",
+    type=float,
+    default=None,
+    help="overlap duration in seconds for long-form sample inference")
+parser.add_argument(
+    "--max-vram-fraction",
+    type=float,
+    default=None,
+    help="target VRAM fraction for adaptive sample inference chunk sizing")
+parser.add_argument(
     "--out-wav-dir",
     type=str,
     default=None,

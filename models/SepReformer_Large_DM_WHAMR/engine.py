@@ -2,27 +2,32 @@ import os
 import torch
 import csv
 import time
+from contextlib import nullcontext
 import soundfile as sf
 
 from loguru import logger
 from tqdm import tqdm
-from utils import util_engine, functions
+from utils import functions, util_engine, util_inference
 from utils.decorators import *
 from torch.utils.tensorboard import SummaryWriter
 
 
 @logger_wraps()
-class Engine(object):
+class Engine(util_inference.LongFormInferenceMixin, object):
     def __init__(self, args, config, model, dataloaders, criterions, optimizers, schedulers, gpuid, device):
         
         ''' Default setting '''
+        self.args = args
         self.engine_mode = args.engine_mode
         self.out_wav_dir = args.out_wav_dir
         self.config = config
         self.gpuid = gpuid
         self.device = device
         self.model = model.to(self.device)
-        self.dataloaders = dataloaders # self.dataloaders['train'] or ['valid'] or ['test']
+        self.dataloaders = dataloaders or {} # self.dataloaders['train'] or ['valid'] or ['test']
+        criterions = criterions or [None, None, None, None]
+        optimizers = optimizers or [None]
+        schedulers = schedulers or [None, None]
         self.PIT_SISNR_mag_loss, self.PIT_SISNR_time_loss, self.PIT_SISNRi_loss, self.PIT_SDRi_loss = criterions
         self.main_optimizer = optimizers[0]
         self.main_scheduler, self.warmup_scheduler = schedulers
@@ -33,16 +38,23 @@ class Engine(object):
         os.makedirs(self.scratch_weights_path, exist_ok=True)
         
         self.checkpoint_path = self.pretrain_weights_path if any(file.endswith(('.pt', '.pt', '.pkl')) for file in os.listdir(self.pretrain_weights_path)) else self.scratch_weights_path
-        self.start_epoch = util_engine.load_last_checkpoint_n_get_epoch(self.checkpoint_path, self.model, self.main_optimizer, location=self.device)
+        self.start_epoch = util_engine.load_last_checkpoint_n_get_epoch(
+            self.checkpoint_path,
+            self.model,
+            self.main_optimizer,
+            location=self.device,
+            load_optimizer=self.engine_mode != "infer_sample",
+        )
         
         # Logging 
-        util_engine.model_params_mac_summary(
-            model=self.model, 
-            input=torch.randn(1, self.config['check_computations']['dummy_len']).to(self.device), 
-            dummy_input=torch.rand(1, self.config['check_computations']['dummy_len']).to(self.device), 
-            metrics=['ptflops', 'thop', 'torchinfo']
-            # metrics=['ptflops']
-        )
+        if self.engine_mode != "infer_sample":
+            util_engine.model_params_mac_summary(
+                model=self.model, 
+                input=torch.randn(1, self.config['check_computations']['dummy_len']).to(self.device), 
+                dummy_input=torch.rand(1, self.config['check_computations']['dummy_len']).to(self.device), 
+                metrics=['ptflops', 'thop', 'torchinfo']
+                # metrics=['ptflops']
+            )
         
         logger.info(f"Clip gradient by 2-norm {self.config['engine']['clip_norm']}")
     
@@ -61,7 +73,7 @@ class Engine(object):
             if epoch == 1: self.warmup_scheduler.step()
             nnet_input = nnet_input.to(self.device)
             self.main_optimizer.zero_grad()
-            estim_src, estim_src_bn = torch.nn.parallel.data_parallel(self.model, nnet_input, device_ids=self.gpuid)
+            estim_src, estim_src_bn = self._forward_separator(nnet_input)
             cur_loss_s_bn = 0
             cur_loss_s_bn = []
             for idx, estim_src_value in enumerate(estim_src_bn):
@@ -95,7 +107,7 @@ class Engine(object):
                 nnet_input = nnet_input.to(self.device)
                 num_batch += 1
                 pbar.update(1)
-                estim_src, estim_src_bn = torch.nn.parallel.data_parallel(self.model, nnet_input, device_ids=self.gpuid)
+                estim_src, estim_src_bn = self._forward_separator(nnet_input)
                 cur_loss_s_bn = []
                 for idx, estim_src_value in enumerate(estim_src_bn):
                     cur_loss_s_bn.append(self.PIT_SISNR_mag_loss(estims=estim_src_value, idx=idx, input_sizes=input_sizes, target_attr=src))
@@ -127,7 +139,7 @@ class Engine(object):
                     nnet_input = mixture.to(self.device)
                     num_batch += 1
                     pbar.update(1)
-                    estim_src, _ = torch.nn.parallel.data_parallel(self.model, nnet_input, device_ids=self.gpuid)
+                    estim_src, _ = self._forward_separator(nnet_input)
                     cur_loss_SISNRi, cur_loss_SISNRi_src = self.PIT_SISNRi_loss(estims=estim_src, mixture=mixture, input_sizes=input_sizes, target_attr=src, eps=1.0e-15)
                     total_loss_SISNRi += cur_loss_SISNRi.item() / self.config['model']['num_spks']
                     cur_loss_SDRi, cur_loss_SDRi_src = self.PIT_SDRi_loss(estims=estim_src, mixture=mixture, input_sizes=input_sizes, target_attr=src)
@@ -138,10 +150,10 @@ class Engine(object):
                         if wav_dir == None: wav_dir = os.path.join(os.path.dirname(__file__),"wav_out")
                         if wav_dir and not os.path.exists(wav_dir): os.makedirs(wav_dir)
                         mixture = torch.squeeze(mixture).cpu().data.numpy()
-                        sf.write(os.path.join(wav_dir,key[0][:-4]+str(idx)+'_mixture.wav'), 0.5*mixture/max(abs(mixture)), 8000)
+                        sf.write(os.path.join(wav_dir,key[0][:-4]+str(idx)+'_mixture.wav'), 0.5*mixture/max(abs(mixture)), self.config["dataset"]["sampling_rate"])
                         for i in range(self.config['model']['num_spks']):
                             src = torch.squeeze(estim_src[i]).cpu().data.numpy()
-                            sf.write(os.path.join(wav_dir,key[0][:-4]+str(idx)+'_out_'+str(i)+'.wav'), 0.5*src/max(abs(src)), 8000)
+                            sf.write(os.path.join(wav_dir,key[0][:-4]+str(idx)+'_out_'+str(i)+'.wav'), 0.5*src/max(abs(src)), self.config["dataset"]["sampling_rate"])
                     idx += 1
                     dict_loss = {"SiSNRi": total_loss_SISNRi/num_batch, "SDRi": total_loss_SDRi/num_batch}
                     pbar.set_postfix(dict_loss)
@@ -150,7 +162,8 @@ class Engine(object):
     
     @logger_wraps()
     def run(self):
-        with torch.cuda.device(self.device):
+        device_context = torch.cuda.device(self.device) if self.device.type == "cuda" else nullcontext()
+        with device_context:
             writer_src = SummaryWriter(os.path.join(os.path.dirname(os.path.abspath(__file__)), "log/tensorboard"))
             if "test" in self.engine_mode:
                 on_test_start = time.time()

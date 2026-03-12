@@ -4,7 +4,7 @@ from loguru import logger
 from .dataset import get_dataloaders
 from .model import Model
 from .engine import Engine
-from utils import util_system, util_implement
+from utils import util_inference, util_system, util_implement
 from utils.decorators import *
 
 # Setup logger
@@ -23,7 +23,7 @@ def main(args):
     config = yaml_dict["config"] # wandb login success or fail
     
     # Call DataLoader [train / valid / test / etc...]
-    dataloaders = get_dataloaders(args, config["dataset"], config["dataloader"])
+    dataloaders = {} if args.engine_mode == "infer_sample" else get_dataloaders(args, config["dataset"], config["dataloader"])
     
     ''' Build Model '''
     # Call network model
@@ -31,13 +31,17 @@ def main(args):
 
     ''' Build Engine '''
     # Call gpu id & device
-    gpuid = tuple(map(int, config["engine"]["gpuid"].split(',')))
-    device = torch.device(f'cuda:{gpuid[0]}')
+    gpuid, device = util_inference.resolve_runtime_devices(config["engine"]["gpuid"], args.engine_mode)
     
     # Call Implement [criterion / optimizer / scheduler]
-    criterions = util_implement.CriterionFactory(config["criterion"], device).get_criterions()
-    optimizers = util_implement.OptimizerFactory(config["optimizer"], model.parameters()).get_optimizers()
-    schedulers = util_implement.SchedulerFactory(config["scheduler"], optimizers).get_schedulers()
+    if args.engine_mode == "infer_sample":
+        criterions = [None, None, None, None]
+        optimizers = [None]
+        schedulers = [None, None]
+    else:
+        criterions = util_implement.CriterionFactory(config["criterion"], device).get_criterions()
+        optimizers = util_implement.OptimizerFactory(config["optimizer"], model.parameters()).get_optimizers()
+        schedulers = util_implement.SchedulerFactory(config["scheduler"], optimizers).get_schedulers()
     
     # Call & Run Engine
     engine = Engine(args, config, model, dataloaders, criterions, optimizers, schedulers, gpuid, device)

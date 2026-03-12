@@ -9,7 +9,7 @@ import torch
 
 
 
-def load_last_checkpoint_n_get_epoch(checkpoint_dir, model, optimizer, location):
+def load_last_checkpoint_n_get_epoch(checkpoint_dir, model, optimizer, location, load_optimizer=True):
     """
     Load the latest checkpoint (model state and optimizer state) from a given directory.
 
@@ -40,11 +40,20 @@ def load_last_checkpoint_n_get_epoch(checkpoint_dir, model, optimizer, location)
         # Load the checkpoint into the model & optimizer
         logger.info(f"Loaded Pretrained model from {latest_checkpoint_file} .....")
         checkpoint_dict = torch.load(latest_checkpoint_file, map_location=location)
-        model.load_state_dict(checkpoint_dict['model_state_dict'], strict=False) # Depend on weight file's key!!
-        optimizer.load_state_dict(checkpoint_dict['optimizer_state_dict'])
+        model_state_dict = checkpoint_dict['model_state_dict'] if isinstance(checkpoint_dict, dict) and 'model_state_dict' in checkpoint_dict else checkpoint_dict
+        model.load_state_dict(model_state_dict, strict=False) # Depend on weight file's key!!
+        if (
+            load_optimizer
+            and optimizer is not None
+            and isinstance(checkpoint_dict, dict)
+            and 'optimizer_state_dict' in checkpoint_dict
+        ):
+            optimizer.load_state_dict(checkpoint_dict['optimizer_state_dict'])
         
         # Retrun latent epoch
-        return checkpoint_dict['epoch'] + 1
+        if isinstance(checkpoint_dict, dict) and 'epoch' in checkpoint_dict:
+            return checkpoint_dict['epoch'] + 1
+        return 1
     
 def save_checkpoint_per_nth(nth, epoch, model, optimizer, train_loss, valid_loss, checkpoint_path, wandb_run):
     """

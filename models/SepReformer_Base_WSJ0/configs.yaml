@@ -137,3 +137,9 @@ config:
         clip_norm: 5
         start_scheduling: 50
         test_epochs: [100, 120, 150, 170]
+    # ------------------------------------------------------------ #
+    inference:
+        chunk_seconds: 4.0
+        overlap_seconds: 1.0
+        min_chunk_seconds: 1.0
+        max_vram_fraction: 0.85
