@@ -38,6 +38,14 @@ conda activate SepReformer
 pip install -r requirements.txt
 ```
 
+Or, with `uv`:
+
+```bash
+uv venv .venv --python 3.10
+source .venv/bin/activate
+uv pip install -r requirements.txt
+```
+
 
 ## Pretrained Models
 
@@ -81,7 +89,9 @@ This repository uses **Git LFS (Large File Storage)** to manage pretrained model
 
 ### Inference on a single audio sample
 
-- Simply Inference on a single audio with output wav files saved
+- Simply inference on a single audio with output wav files saved.
+- `infer_sample` now supports long-form inference by chunking long audio, applying overlap-add stitching, and adaptively resizing chunk length from available GPU VRAM.
+- The same `infer_sample` entrypoint is available for `SepReformer_Base_WSJ0`, `SepReformer_Large_DM_WSJ0`, `SepReformer_Large_DM_WHAM`, and `SepReformer_Large_DM_WHAMR`.
 
     ```bash
     python run.py --model SepReformer_Base_WSJ0 --engine-mode infer_sample --sample-file /to/your/sample/dir/
@@ -92,6 +102,23 @@ This repository uses **Git LFS (Large File Storage)** to manage pretrained model
     ```bash
     python run.py --model SepReformer_Base_WSJ0 --engine-mode infer_sample --sample-file ./sample_wav/sample_WSJ.wav
     ```
+
+- You can also control the long-form inference behavior explicitly:
+
+    ```bash
+    python run.py \
+      --model SepReformer_Base_WSJ0 \
+      --engine-mode infer_sample \
+      --sample-file ./sample_wav/sample_WSJ.wav \
+      --chunk-seconds 4.0 \
+      --overlap-seconds 1.0 \
+      --max-vram-fraction 0.85
+    ```
+
+- Argument details:
+  - `--chunk-seconds`: base chunk duration before VRAM-aware resizing
+  - `--overlap-seconds`: overlap duration used for smooth chunk stitching
+  - `--max-vram-fraction`: target fraction of visible GPU VRAM used for adaptive chunk sizing
 
 
 ## Test on Dataset
